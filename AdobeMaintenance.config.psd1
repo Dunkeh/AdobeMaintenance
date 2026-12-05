@@ -75,7 +75,8 @@
     Update = @{
         Enabled = $true
 
-        # Optional RUM --productVersions filter, e.g. @('PHSP','ILST#29.0'). Empty = update everything.
+        # Optional RUM --productVersions filter, e.g. @('PHSP','ILST#29.0'). Empty = every installed
+        # Creative Cloud app. Acrobat (APRO) and Reader (RDR) are always dropped from this list.
         ProductVersions = @()
     }
 
@@ -102,6 +103,5 @@
         SBSTP = @('Adobe Substance 3D Painter')
         SBSTA = @('Adobe Substance 3D Sampler')
         STGR  = @('Adobe Substance 3D Stager')
-        APRO  = @('Acrobat', 'AcroRd32')
     }
 }

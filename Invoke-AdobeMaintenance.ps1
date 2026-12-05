@@ -1,13 +1,13 @@
 ﻿##############################################################
 #DOC-AdobeMaintenanceTool
-#V1.0.0
+#V1.1.0
 #Created by Ben Woods
 #
 ##############################################################
 # Description:
-# This script finds installed Adobe Creative Cloud apps and Acrobat/Reader, removes outdated
-# Creative Cloud versions with the Adobe uninstall tool, then installs updates with Adobe
-# Remote Update Manager (RUM). Built to deploy as a ConfigMgr script application, with policy
+# This script finds installed Adobe Creative Cloud apps, removes outdated versions with the
+# Adobe uninstall tool, then installs updates with Adobe Remote Update Manager (RUM). Acrobat
+# and Reader are excluded and never updated or removed. Built to deploy as a ConfigMgr script application, with policy
 # read from AdobeMaintenance.config.psd1. AdobeUninstaller.exe and RemoteUpdateManager.exe are
 # shipped in the package next to this script. Switches can be combined:
 #   -ReportOnly       Logs what would be removed and updated without changing anything
@@ -19,25 +19,27 @@
 ##############################################################
 # Changelog:
 # 05/12/2026 - Created initial script
+# 05/12/2026 - Excluded Acrobat and Reader: RUM now always gets an explicit Creative Cloud product list
 ##############################################################
 
 <#
 .SYNOPSIS
-    Finds installed Adobe products, removes outdated Creative Cloud versions with the Adobe uninstall
+    Finds installed Adobe Creative Cloud apps, removes outdated versions with the Adobe uninstall
     tool, then installs updates with Adobe Remote Update Manager (RUM). Built to run from ConfigMgr.
+    Acrobat and Reader are excluded.
 
 .DESCRIPTION
-    1. Lists installed Creative Cloud apps with "AdobeUninstaller.exe --list --format=XML" and finds
-       Acrobat / Reader from the Windows uninstall registry.
+    1. Lists installed Creative Cloud apps with "AdobeUninstaller.exe --list --format=XML".
+       Acrobat (APRO) and Reader (RDR) are ignored.
     2. Marks a version as old when its base major version is below the minimum in the config file
        (and, optionally, when a newer side-by-side version is installed). By default an old version
        is only removed when a newer, kept version of the same app is installed.
     3. Removes old versions with "AdobeUninstaller.exe --products=SAP#Base,... --skipNotInstalled",
        then lists again to check that they are gone.
     4. Runs RemoteUpdateManager.exe from the package folder (falling back to the copy Adobe packages
-       install) to install patches and minor updates (RUM does not do major
-       upgrades). When the Creative Cloud desktop app is missing, Acrobat/Reader are updated with
-       --productVersions=APRO, as Adobe requires.
+       install) to install patches and minor updates (RUM does not do major upgrades).
+       RUM updates Acrobat by default, so it is always run with --productVersions set to the
+       installed Creative Cloud SAP codes (or the configured filter, minus APRO and RDR).
     5. Writes a result stamp to the registry for the ConfigMgr detection script.
 
     Exit codes (for ConfigMgr):
@@ -124,10 +126,8 @@ $ExitRetry   = 1618
 $ExitFailure = 1603
 
 $RumDefaultPath = Join-Path ${env:ProgramFiles(x86)} 'Common Files\Adobe\OOBE_Enterprise\RemoteUpdateManager\RemoteUpdateManager.exe'
-$CcdPaths = @(
-    (Join-Path $env:ProgramFiles 'Adobe\Adobe Creative Cloud\ACC\Creative Cloud.exe'),
-    (Join-Path ${env:ProgramFiles(x86)} 'Adobe\Adobe Creative Cloud\ACC\Creative Cloud.exe')
-)
+# Acrobat and Reader are out of scope: never updated or removed by this tool.
+$AcrobatSapCodes = @('APRO', 'RDR')
 
 #region Logging ---------------------------------------------------------------------------------
 $script:LogFile = $null
@@ -280,16 +280,6 @@ function Get-CreativeCloudProduct {
     $products | Sort-Object SAPCode, BaseVersion -Unique
 }
 
-function Get-AcrobatInstall {
-    $keys = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
-    Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -match '^Adobe Acrobat' -and $_.Publisher -match 'Adobe' } |
-        Select-Object DisplayName, DisplayVersion
-}
-
 function Get-RunningAdobeProcess {
     param([string[]]$SapCodes)
     $names = @(foreach ($sap in $SapCodes) { if ($Config.Processes.ContainsKey($sap)) { $Config.Processes[$sap] } }) |
@@ -406,8 +396,10 @@ try {
 
     $products = @()
     if ($haveUninstaller) {
-        $products = @(Get-CreativeCloudProduct -UninstallerPath $uninstallerPath -KnownSapCodes $knownSap)
-        Write-Log "Creative Cloud products found: $($products.Count)"
+        # Acrobat and Reader are out of scope, even if the uninstall tool lists them.
+        $products = @(Get-CreativeCloudProduct -UninstallerPath $uninstallerPath -KnownSapCodes $knownSap |
+            Where-Object { $_.SAPCode -notin $AcrobatSapCodes })
+        Write-Log "Creative Cloud products found (Acrobat/Reader excluded): $($products.Count)"
         foreach ($p in $products) {
             Write-Log ("  {0,-6} base {1,-10} version {2,-14} {3}" -f $p.SAPCode, $p.BaseVersion, $p.ProductVersion, $p.Name)
         }
@@ -416,10 +408,6 @@ try {
         Write-Log 'AdobeUninstaller.exe not present; skipping the Creative Cloud product list.' -Severity Warning
     }
 
-    $acrobat = @(Get-AcrobatInstall)
-    foreach ($a in $acrobat) { Write-Log "  Acrobat/Reader: $($a.DisplayName) $($a.DisplayVersion)" }
-    $ccdPresent = [bool]($CcdPaths | Where-Object { Test-Path $_ })
-    Write-Log "Creative Cloud desktop app installed: $ccdPresent"
 
     # ---- Decide what is old ----------------------------------------------------------------
     $toRemove = New-Object System.Collections.Generic.List[object]
@@ -450,7 +438,7 @@ try {
         if ($toRemove.Count -eq 0) { Write-Log 'No old versions to remove.' }
     }
 
-    $installedSap = @($products.SAPCode) + $(if ($acrobat.Count) { 'APRO' }) | Where-Object { $_ } | Sort-Object -Unique
+    $installedSap = @($products.SAPCode | Where-Object { $_ } | Sort-Object -Unique)
 
     # ---- Running apps ----------------------------------------------------------------------
     $touchSap = @()
@@ -498,8 +486,8 @@ try {
                 }
                 $notes.Add("Not removed: $left")
             }
-            $products = $after
-            $installedSap = @($products.SAPCode) + $(if ($acrobat.Count) { 'APRO' }) | Where-Object { $_ } | Sort-Object -Unique
+            $products = @($after | Where-Object { $_.SAPCode -notin $AcrobatSapCodes })
+            $installedSap = @($products.SAPCode | Where-Object { $_ } | Sort-Object -Unique)
         }
     }
 
@@ -511,10 +499,22 @@ try {
         if ($rumPath -and $rumPath -ne $bundledRum) {
             Write-Log "RemoteUpdateManager.exe is not in the package; using the installed copy instead." -Severity Warning
         }
-        $haveProducts = ($products.Count -gt 0) -or ($acrobat.Count -gt 0) -or $ccdPresent
+        # Acrobat and Reader are excluded. RUM updates them by default, so it is always given an
+        # explicit --productVersions list of Creative Cloud apps.
+        $filter = if ($ProductVersions) { $ProductVersions } else { @($Config.Update.ProductVersions) }
+        # A -File command line passes "A,B" as one string, so split on commas.
+        $filter = @($filter | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $excluded = @($filter | Where-Object { ($_ -split '#')[0] -in $AcrobatSapCodes })
+        if ($excluded.Count) {
+            Write-Log "Ignoring $($excluded -join ',') in ProductVersions: Acrobat and Reader are excluded from this tool." -Severity Warning
+            $filter = @($filter | Where-Object { $excluded -notcontains $_ })
+        }
+        if (-not $filter.Count) {
+            $filter = @($products.SAPCode | Where-Object { $_ -and $_ -notin $AcrobatSapCodes } | Sort-Object -Unique)
+        }
 
-        if (-not $haveProducts) {
-            Write-Log 'No Adobe products found; nothing to update.'
+        if (-not $filter.Count) {
+            Write-Log 'No Creative Cloud products found; nothing to update.'
         }
         elseif (-not $rumPath) {
             Write-Log "RemoteUpdateManager.exe not found next to the script ($bundledRum) or at $RumDefaultPath. Add it to the ConfigMgr package content." -Severity Error
@@ -522,35 +522,20 @@ try {
         }
         else {
             Write-Log "Using RUM: $rumPath"
-            $filter = if ($ProductVersions) { $ProductVersions } else { @($Config.Update.ProductVersions) }
-            $filter = @($filter | Where-Object { $_ })
-
-            $passes = @()
-            if ($filter.Count) {
-                $passes += @{ Name = 'Filtered'; Args = @("--productVersions=$($filter -join ',')") }
-            }
-            else {
-                if ($ccdPresent -or $products.Count) { $passes += @{ Name = 'All products'; Args = @() } }
-                # Without the Creative Cloud desktop app, Acrobat/Reader need --productVersions=APRO.
-                if (-not $ccdPresent -and $acrobat.Count) { $passes += @{ Name = 'Acrobat/Reader'; Args = @('--productVersions=APRO') } }
-            }
+            $passes = @(@{ Name = 'Creative Cloud apps'; Args = @("--productVersions=$($filter -join ',')") })
 
             $rumLog = Join-Path $env:TEMP 'RemoteUpdateManager.log'
             $linesBefore = if (Test-Path $rumLog) { @(Get-Content $rumLog -ErrorAction SilentlyContinue).Count } else { 0 }
 
             foreach ($pass in $passes) {
-                $isAcrobatOnly = $pass.Args -contains '--productVersions=APRO'
-                # --action isn't supported for Acrobat/Reader, so skip the list step for that pass.
-                if (-not $isAcrobatOnly) {
-                    $list = Invoke-NativeCommand -FilePath $rumPath -ArgumentList (@($pass.Args) + '--action=list')
-                    $list.Output | Where-Object { $_ } | ForEach-Object { Write-Log "  RUM list: $_" }
-                }
+                $list = Invoke-NativeCommand -FilePath $rumPath -ArgumentList (@($pass.Args) + '--action=list')
+                $list.Output | Where-Object { $_ } | ForEach-Object { Write-Log "  RUM list: $_" }
                 if ($ReportOnly) {
                     Write-Log "ReportOnly: would run RUM ($($pass.Name)) $($pass.Args -join ' ')"
                     continue
                 }
 
-                # No --action: RUM downloads and installs, including Acrobat when the desktop app is present.
+                # No --action: RUM downloads and installs updates for the listed products.
                 $rum = Invoke-NativeCommand -FilePath $rumPath -ArgumentList $pass.Args
                 $rum.Output | Where-Object { $_ } | ForEach-Object { Write-Log "  RUM: $_" }
                 switch ($rum.ExitCode) {

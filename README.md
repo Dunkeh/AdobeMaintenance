@@ -2,6 +2,7 @@
 
 Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, then installs updates with
 **Adobe Remote Update Manager (RUM)**. Runs as SYSTEM from a ConfigMgr Application.
+**Acrobat and Reader are excluded**: the tool never updates or removes them.
 
 | File | Purpose |
 |---|---|
@@ -13,7 +14,7 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
 
 ## What a run does
 
-1. Lists installed CC apps (`AdobeUninstaller.exe --list --format=XML`) and Acrobat/Reader (uninstall registry).
+1. Lists installed CC apps (`AdobeUninstaller.exe --list --format=XML`), ignoring Acrobat (APRO) and Reader (RDR).
 2. Marks a version as old when its base major version is below `MinimumMajorVersion` for that SAP code.
    Only SAP codes listed there are ever removed. Defaults keep Adobe's N and N-1 base versions (table dated 15 Apr 2026).
 3. With `RequireNewerInstalled = $true` (default), an old version is removed only when a newer kept version
@@ -21,8 +22,9 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
    updates, not major upgrades.
 4. Runs `AdobeUninstaller.exe --products=SAP#Base,... --skipNotInstalled`, then lists again to confirm removal
    (Adobe does not document the tool's exit codes).
-5. Runs `RemoteUpdateManager.exe --action=list` (logged), then `RemoteUpdateManager.exe`.
-   Without the Creative Cloud desktop app, Acrobat/Reader get a separate `--productVersions=APRO` pass, as Adobe requires.
+5. Runs `RemoteUpdateManager.exe --productVersions=<CC SAP codes> --action=list` (logged), then the same without
+   `--action` to install. RUM updates Acrobat by default, so the tool always passes an explicit list: the installed
+   Creative Cloud SAP codes, or the configured `ProductVersions` filter with APRO/RDR removed.
 6. Writes `HKLM\SOFTWARE\AdobeMaintenance` (Revision, Result, LastExitCode, LastRunUtc, RemovedProducts, Detail).
 
 ## Exit codes
@@ -55,7 +57,7 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
 ### Target collection
 
 [`ConfigMgr/AdobeProducts-Collection.wql`](ConfigMgr/AdobeProducts-Collection.wql) is a query-based device
-collection of clients with Acrobat/Reader or any Creative Cloud app this tool manages installed. It reads hardware
+collection of clients with any Creative Cloud app this tool manages installed (Acrobat/Reader alone don't qualify). It reads hardware
 inventory (Add/Remove Programs, 32-bit and 64-bit), so a newly installed app shows up after the next inventory
 cycle and collection evaluation. Photoshop Elements and Premiere Elements are excluded.
 
