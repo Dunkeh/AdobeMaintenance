@@ -1,0 +1,70 @@
+# Adobe Maintenance for ConfigMgr
+
+Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, then installs updates with
+**Adobe Remote Update Manager (RUM)**. Runs as SYSTEM from a ConfigMgr Application.
+
+| File | Purpose |
+|---|---|
+| `Invoke-AdobeMaintenance.ps1` | The tool (install program) |
+| `AdobeMaintenance.config.psd1` | Policy: which versions are "old", running-app behaviour, revision |
+| `Detect-AdobeMaintenance.ps1` | ConfigMgr detection script |
+| `AdobeUninstaller.exe` | **You add this.** Admin Console > Packages > Tools > Adobe uninstall tool |
+| `RemoteUpdateManager.exe` | **You add this.** Admin Console > Packages > Tools > Remote Update Manager (Windows). Used in preference to the copy Adobe packages install, which is only a fallback |
+
+## What a run does
+
+1. Lists installed CC apps (`AdobeUninstaller.exe --list --format=XML`) and Acrobat/Reader (uninstall registry).
+2. Marks a version as old when its base major version is below `MinimumMajorVersion` for that SAP code.
+   Only SAP codes listed there are ever removed. Defaults keep Adobe's N and N-1 base versions (table dated 15 Apr 2026).
+3. With `RequireNewerInstalled = $true` (default), an old version is removed only when a newer kept version
+   of the same app is installed. **Deploy the new major version first**: RUM only installs patches and minor
+   updates, not major upgrades.
+4. Runs `AdobeUninstaller.exe --products=SAP#Base,... --skipNotInstalled`, then lists again to confirm removal
+   (Adobe does not document the tool's exit codes).
+5. Runs `RemoteUpdateManager.exe --action=list` (logged), then `RemoteUpdateManager.exe`.
+   Without the Creative Cloud desktop app, Acrobat/Reader get a separate `--productVersions=APRO` pass, as Adobe requires.
+6. Writes `HKLM\SOFTWARE\AdobeMaintenance` (Revision, Result, LastExitCode, LastRunUtc, RemovedProducts, Detail).
+
+## Exit codes
+
+| Code | Meaning | ConfigMgr default |
+|---|---|---|
+| 0 | Done, or nothing to do | Success |
+| 1618 | An Adobe app was running, so some work was skipped (RUM returned 2 or an uninstall didn't finish) | Fast Retry |
+| 1603 | Failure (RUM returned 1, uninstall failed, tool missing, not elevated) | Failure |
+
+## Logs
+
+- `C:\Windows\CCM\Logs\AdobeMaintenance.log`: CMTrace format, rolls over at 2 MB.
+- `C:\Windows\CCM\Logs\AdobeRUM_<timestamp>.log`: a copy of RUM's own log (`C:\Windows\Temp\RemoteUpdateManager.log`
+  under SYSTEM). The last 10 are kept. `[ERROR]` lines are also copied into the main log.
+
+## ConfigMgr Application
+
+- **Deployment type:** Script Installer, content = this folder plus `AdobeUninstaller.exe` and `RemoteUpdateManager.exe`.
+- **Installation program:**
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-AdobeMaintenance.ps1`
+- **Detection method:** Script, PowerShell, paste `Detect-AdobeMaintenance.ps1`.
+- **User experience:** Install for system, whether or not a user is logged on, Hidden. Max run time 120 minutes
+  (RUM downloads can be large).
+- **Return codes:** defaults already treat 1618 as Fast Retry.
+- **Re-running:** bump `Revision` in both the config file and the detection script, then update content.
+  To have a required deployment run again on a schedule without bumping the revision, set `$MaxAgeDays`
+  in the detection script (e.g. 30).
+
+### Pilot first
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-AdobeMaintenance.ps1 -ReportOnly
+```
+
+This logs the inventory, what would be removed and what RUM reports as applicable. It changes nothing and writes no stamp.
+
+## Things to check in your environment
+
+- **Uninstaller XML format.** Adobe doesn't document the layout of `--list --format=XML`. The parser accepts any
+  element with `SAPCode` and `BaseVersion` children or attributes, and falls back to the `--list` table. Run
+  `AdobeUninstaller.exe --list --format=XML` on a test machine and check that the log's product list matches.
+- **Process names** in the config are best effort. Check them against your builds.
+- **Base versions** move every year. Review `MinimumMajorVersion` when Adobe updates the base version table.
+- Plug-ins are not removed by the uninstall tool, and UWP apps (Fresco, Aero) can't be removed with it.
