@@ -1,6 +1,6 @@
 ﻿##############################################################
 #DOC-AdobeMaintenanceTool
-#V1.1.0
+#V1.1.1
 #Created by Ben Woods
 #
 ##############################################################
@@ -20,6 +20,7 @@
 # Changelog:
 # 05/12/2026 - Created initial script
 # 05/12/2026 - Excluded Acrobat and Reader: RUM now always gets an explicit Creative Cloud product list
+# 05/12/2026 - Moved the log to C:\Windows\Temp next to RUM's log, out of the ConfigMgr client logs
 ##############################################################
 
 <#
@@ -47,9 +48,9 @@
         1618  Retry: an Adobe app was running, so some work could not be done (ConfigMgr Fast Retry).
         1603  Failure: see the log.
 
-    Log: C:\Windows\CCM\Logs\AdobeMaintenance.log (CMTrace format), or C:\Windows\Logs\AdobeMaintenance.
-    RUM's own log (%TEMP%\RemoteUpdateManager.log, C:\Windows\Temp when run as SYSTEM) is copied
-    next to it after each run.
+    Log: C:\Windows\Temp\AdobeMaintenance.log (CMTrace format), next to RUM's own log
+    (%TEMP%\RemoteUpdateManager.log, which is C:\Windows\Temp when run as SYSTEM). RUM [ERROR]
+    lines from each run are also written to AdobeMaintenance.log.
 
 .PARAMETER ConfigPath
     Policy file. Defaults to AdobeMaintenance.config.psd1 next to this script.
@@ -135,8 +136,8 @@ $script:LogFile = $null
 function Initialize-Log {
     param([string]$Directory)
     if (-not $Directory) {
-        $ccmLogs = Join-Path $env:windir 'CCM\Logs'
-        $Directory = if (Test-Path $ccmLogs) { $ccmLogs } else { Join-Path $env:windir 'Logs\AdobeMaintenance' }
+        # Same folder as RUM's log when run as SYSTEM; kept out of the ConfigMgr client logs.
+        $Directory = Join-Path $env:windir 'Temp'
     }
     if (-not (Test-Path $Directory)) { New-Item -Path $Directory -ItemType Directory -Force | Out-Null }
     $script:LogDirectory = $Directory
@@ -342,7 +343,8 @@ function Set-ResultStamp {
     }
 }
 
-function Save-RumLog {
+function Write-RumLogError {
+    # Copies [ERROR] lines RUM wrote during this run into this tool's log.
     param([int]$LinesBefore)
     $rumLog = Join-Path $env:TEMP 'RemoteUpdateManager.log'
     if (-not (Test-Path $rumLog)) {
@@ -352,12 +354,7 @@ function Save-RumLog {
     $lines = @(Get-Content -Path $rumLog -ErrorAction SilentlyContinue)
     $newLines = if ($lines.Count -gt $LinesBefore) { $lines[$LinesBefore..($lines.Count - 1)] } else { @() }
     $newLines | Where-Object { $_ -match '\[ERROR\]' } | ForEach-Object { Write-Log "  RUM log: $_" -Severity Warning }
-
-    $copy = Join-Path $script:LogDirectory ("AdobeRUM_{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    Copy-Item -Path $rumLog -Destination $copy -Force
-    Write-Log "Copied RUM log to $copy"
-    Get-ChildItem -Path $script:LogDirectory -Filter 'AdobeRUM_*.log' |
-        Sort-Object LastWriteTime -Descending | Select-Object -Skip 10 | Remove-Item -Force -ErrorAction SilentlyContinue
+    Write-Log "RUM's full log: $rumLog"
 }
 #endregion
 
@@ -558,7 +555,7 @@ try {
                     }
                 }
             }
-            Save-RumLog -LinesBefore $linesBefore
+            Write-RumLogError -LinesBefore $linesBefore
         }
     }
 }

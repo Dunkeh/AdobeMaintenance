@@ -23,7 +23,7 @@
     # Where the result stamp is written (read by the detection script).
     RegistryKey  = 'HKLM:\SOFTWARE\AdobeMaintenance'
 
-    # Leave blank to use C:\Windows\CCM\Logs (if present) or C:\Windows\Logs\AdobeMaintenance.
+    # Leave blank to use C:\Windows\Temp, where RUM writes its own log when run as SYSTEM.
     LogDirectory = ''
 
     # What to do when an Adobe app this run touches is running:
