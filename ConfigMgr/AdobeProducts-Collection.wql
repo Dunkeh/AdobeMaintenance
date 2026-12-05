@@ -1,0 +1,53 @@
+select SMS_R_SYSTEM.ResourceID, SMS_R_SYSTEM.ResourceType, SMS_R_SYSTEM.Name, SMS_R_SYSTEM.SMSUniqueIdentifier, SMS_R_SYSTEM.ResourceDomainORWorkgroup, SMS_R_SYSTEM.Client
+from SMS_R_System
+where SMS_R_System.Client = 1
+and (
+    SMS_R_System.ResourceId in (
+        select ResourceID from SMS_G_System_ADD_REMOVE_PROGRAMS_64
+        where Publisher like 'Adobe%'
+        and (
+               DisplayName like 'Adobe Acrobat%'
+            or DisplayName like 'Adobe After Effects%'
+            or DisplayName like 'Adobe Animate%'
+            or DisplayName like 'Adobe Audition%'
+            or DisplayName like 'Adobe Bridge%'
+            or DisplayName like 'Adobe Character Animator%'
+            or DisplayName like 'Adobe Dimension%'
+            or DisplayName like 'Adobe Dreamweaver%'
+            or DisplayName like 'Adobe Illustrator%'
+            or DisplayName like 'Adobe InCopy%'
+            or DisplayName like 'Adobe InDesign%'
+            or DisplayName like 'Adobe Lightroom%'
+            or DisplayName like 'Adobe Media Encoder%'
+            or DisplayName like 'Adobe Photoshop%'
+            or DisplayName like 'Adobe Premiere%'
+            or DisplayName like 'Adobe Substance 3D%'
+        )
+        and DisplayName not like 'Adobe Photoshop Elements%'
+        and DisplayName not like 'Adobe Premiere Elements%'
+    )
+    or SMS_R_System.ResourceId in (
+        select ResourceID from SMS_G_System_ADD_REMOVE_PROGRAMS
+        where Publisher like 'Adobe%'
+        and (
+               DisplayName like 'Adobe Acrobat%'
+            or DisplayName like 'Adobe After Effects%'
+            or DisplayName like 'Adobe Animate%'
+            or DisplayName like 'Adobe Audition%'
+            or DisplayName like 'Adobe Bridge%'
+            or DisplayName like 'Adobe Character Animator%'
+            or DisplayName like 'Adobe Dimension%'
+            or DisplayName like 'Adobe Dreamweaver%'
+            or DisplayName like 'Adobe Illustrator%'
+            or DisplayName like 'Adobe InCopy%'
+            or DisplayName like 'Adobe InDesign%'
+            or DisplayName like 'Adobe Lightroom%'
+            or DisplayName like 'Adobe Media Encoder%'
+            or DisplayName like 'Adobe Photoshop%'
+            or DisplayName like 'Adobe Premiere%'
+            or DisplayName like 'Adobe Substance 3D%'
+        )
+        and DisplayName not like 'Adobe Photoshop Elements%'
+        and DisplayName not like 'Adobe Premiere Elements%'
+    )
+)

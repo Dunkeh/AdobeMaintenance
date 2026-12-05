@@ -52,6 +52,19 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
   To have a required deployment run again on a schedule without bumping the revision, set `$MaxAgeDays`
   in the detection script (e.g. 30).
 
+### Target collection
+
+[`ConfigMgr/AdobeProducts-Collection.wql`](ConfigMgr/AdobeProducts-Collection.wql) is a query-based device
+collection of clients with Acrobat/Reader or any Creative Cloud app this tool manages installed. It reads hardware
+inventory (Add/Remove Programs, 32-bit and 64-bit), so a newly installed app shows up after the next inventory
+cycle and collection evaluation. Photoshop Elements and Premiere Elements are excluded.
+
+```powershell
+$query = Get-Content .\ConfigMgr\AdobeProducts-Collection.wql -Raw
+New-CMDeviceCollection -Name 'Adobe Maintenance - Adobe products installed' -LimitingCollectionName 'All Desktop and Server Clients' -RefreshType Both
+Add-CMDeviceCollectionQueryMembershipRule -CollectionName 'Adobe Maintenance - Adobe products installed' -RuleName 'Adobe products in ARP' -QueryExpression $query
+```
+
 ### Pilot first
 
 ```powershell
