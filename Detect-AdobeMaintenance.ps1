@@ -8,7 +8,7 @@
 # ConfigMgr detection script for Invoke-AdobeMaintenance.ps1. Reports the application as
 # installed when the last run for this revision finished with Result=Success in
 # HKLM\SOFTWARE\AdobeMaintenance. Settings:
-#   $Revision   Must match Revision in AdobeMaintenance.config.psd1 (or -Revision on the command line)
+#   $Revision   Must match Revision in AdobeMaintenance.config.xml (or -Revision on the command line)
 #   $MaxAgeDays Treats a successful run as stale after this many days (0 = never stale)
 ##############################################################
 # Changelog:

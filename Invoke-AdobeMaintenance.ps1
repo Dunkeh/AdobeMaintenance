@@ -1,6 +1,6 @@
 ﻿##############################################################
 #DOC-AdobeMaintenanceTool
-#V1.1.1
+#V1.2.0
 #Created by Ben Woods
 #
 ##############################################################
@@ -8,7 +8,7 @@
 # This script finds installed Adobe Creative Cloud apps, removes outdated versions with the
 # Adobe uninstall tool, then installs updates with Adobe Remote Update Manager (RUM). Acrobat
 # and Reader are excluded and never updated or removed. Built to deploy as a ConfigMgr script application, with policy
-# read from AdobeMaintenance.config.psd1. AdobeUninstaller.exe and RemoteUpdateManager.exe are
+# read from AdobeMaintenance.config.xml (data only, so it can change without re-signing). AdobeUninstaller.exe and RemoteUpdateManager.exe are
 # shipped in the package next to this script. Switches can be combined:
 #   -ReportOnly       Logs what would be removed and updated without changing anything
 #   -SkipUninstall    Installs updates only
@@ -21,6 +21,7 @@
 # 05/12/2026 - Created initial script
 # 05/12/2026 - Excluded Acrobat and Reader: RUM now always gets an explicit Creative Cloud product list
 # 05/12/2026 - Moved the log to C:\Windows\Temp next to RUM's log, out of the ConfigMgr client logs
+# 07/12/2026 - Config moved from .psd1 to AdobeMaintenance.config.xml so changes don't need re-signing
 ##############################################################
 
 <#
@@ -53,7 +54,7 @@
     lines from each run are also written to AdobeMaintenance.log.
 
 .PARAMETER ConfigPath
-    Policy file. Defaults to AdobeMaintenance.config.psd1 next to this script.
+    Policy file. Defaults to AdobeMaintenance.config.xml next to this script.
 
 .PARAMETER Revision
     Overrides the Revision in the config file. It is written to the registry stamp on success.
@@ -120,7 +121,7 @@ $ErrorActionPreference = 'Stop'
 
 # $PSScriptRoot is empty in param() defaults on Windows PowerShell 5.1, so resolve paths here.
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'AdobeMaintenance.config.psd1' }
+if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'AdobeMaintenance.config.xml' }
 
 $ExitSuccess = 0
 $ExitRetry   = 1618
@@ -343,6 +344,71 @@ function Set-ResultStamp {
     }
 }
 
+function Import-MaintenanceConfig {
+    # Reads AdobeMaintenance.config.xml into the hashtable shape the rest of the script uses.
+    # XML is read as data, so the file can be edited without re-signing anything.
+    param([Parameter(Mandatory)][string]$Path)
+
+    $doc = New-Object System.Xml.XmlDocument
+    try { $doc.Load($Path) }
+    catch { throw "Config file $Path is not valid XML: $($_.Exception.Message)" }
+    $root = $doc.DocumentElement
+    if (-not $root -or $root.LocalName -ne 'AdobeMaintenance') { throw "Config file $Path must have <AdobeMaintenance> as its root element." }
+
+    function Get-Text([string]$Name) {
+        $node = $root.SelectSingleNode($Name)
+        if ($node) { $node.InnerText.Trim() } else { '' }
+    }
+    function Get-Bool([System.Xml.XmlElement]$Element, [string]$Attribute, [bool]$Default) {
+        if (-not $Element -or -not $Element.HasAttribute($Attribute)) { return $Default }
+        switch ($Element.GetAttribute($Attribute).Trim().ToLowerInvariant()) {
+            'true'  { return $true }
+            'false' { return $false }
+            default { throw "Config: $($Element.LocalName) $Attribute must be true or false, not '$($Element.GetAttribute($Attribute))'." }
+        }
+    }
+
+    $action = Get-Text 'RunningAppAction'
+    if (-not $action) { $action = 'Continue' }
+    if ($action -notin 'Continue', 'Defer', 'Close') { throw "Config: RunningAppAction must be Continue, Defer or Close, not '$action'." }
+
+    $uninstallNode = $root.SelectSingleNode('Uninstall')
+    $updateNode = $root.SelectSingleNode('Update')
+
+    $minMajor = @{}
+    $processes = @{}
+    foreach ($app in $root.SelectNodes('Apps/App')) {
+        $sap = $app.GetAttribute('SAPCode').Trim().ToUpperInvariant()
+        if (-not $sap) { throw 'Config: every <App> needs a SAPCode attribute.' }
+        if ($app.HasAttribute('MinimumMajorVersion')) {
+            $raw = $app.GetAttribute('MinimumMajorVersion').Trim()
+            $min = 0
+            if (-not [int]::TryParse($raw, [ref]$min) -or $min -lt 0) { throw "Config: MinimumMajorVersion for $sap must be a whole number, not '$raw'." }
+            $minMajor[$sap] = $min
+        }
+        $names = @($app.SelectNodes('Process') | ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ })
+        if ($names.Count) { $processes[$sap] = $names }
+    }
+
+    @{
+        Revision         = Get-Text 'Revision'
+        RegistryKey      = $(if (Get-Text 'RegistryKey') { Get-Text 'RegistryKey' } else { 'HKLM:\SOFTWARE\AdobeMaintenance' })
+        LogDirectory     = Get-Text 'LogDirectory'
+        RunningAppAction = $action
+        Uninstall        = @{
+            Enabled               = Get-Bool $uninstallNode 'Enabled' $true
+            RequireNewerInstalled = Get-Bool $uninstallNode 'RequireNewerInstalled' $true
+            KeepOnlyLatest        = Get-Bool $uninstallNode 'KeepOnlyLatest' $false
+            MinimumMajorVersion   = $minMajor
+        }
+        Update           = @{
+            Enabled         = Get-Bool $updateNode 'Enabled' $true
+            ProductVersions = @($root.SelectNodes('Update/ProductVersion') | ForEach-Object { $_.InnerText.Trim() } | Where-Object { $_ })
+        }
+        Processes        = $processes
+    }
+}
+
 function Write-RumLogError {
     # Copies [ERROR] lines RUM wrote during this run into this tool's log.
     param([int]$LinesBefore)
@@ -366,7 +432,7 @@ $notes = New-Object System.Collections.Generic.List[string]
 
 try {
     if (-not (Test-Path $ConfigPath)) { throw "Config file not found: $ConfigPath" }
-    $Config = Import-PowerShellDataFile -Path $ConfigPath
+    $Config = Import-MaintenanceConfig -Path $ConfigPath
 
     Initialize-Log -Directory $Config.LogDirectory
     $script:RunRevision = if ($Revision) { $Revision } else { $Config.Revision }

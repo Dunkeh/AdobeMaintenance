@@ -7,7 +7,7 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
 | File | Purpose |
 |---|---|
 | `Invoke-AdobeMaintenance.ps1` | The tool (install program) |
-| `AdobeMaintenance.config.psd1` | Policy: which versions are "old", running-app behaviour, revision |
+| `AdobeMaintenance.config.xml` | Policy: which versions are "old", running-app behaviour, revision. Plain XML read as data, so it can be edited without re-signing the scripts |
 | `Detect-AdobeMaintenance.ps1` | ConfigMgr detection script |
 | `AdobeUninstaller.exe` | **You add this.** Admin Console > Packages > Tools > Adobe uninstall tool |
 | `RemoteUpdateManager.exe` | **You add this.** Admin Console > Packages > Tools > Remote Update Manager (Windows). Used in preference to the copy Adobe packages install, which is only a fallback |
@@ -15,8 +15,8 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
 ## What a run does
 
 1. Lists installed CC apps (`AdobeUninstaller.exe --list --format=XML`), ignoring Acrobat (APRO) and Reader (RDR).
-2. Marks a version as old when its base major version is below `MinimumMajorVersion` for that SAP code.
-   Only SAP codes listed there are ever removed. Defaults keep Adobe's N and N-1 base versions (table dated 15 Apr 2026).
+2. Marks a version as old when its base major version is below the `MinimumMajorVersion` on that app's `<App>`
+   entry. Only apps with that attribute are ever removed. Defaults keep Adobe's N and N-1 base versions (table dated 15 Apr 2026).
 3. With `RequireNewerInstalled = $true` (default), an old version is removed only when a newer kept version
    of the same app is installed. **Deploy the new major version first**: RUM only installs patches and minor
    updates, not major upgrades.
@@ -24,7 +24,7 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
    (Adobe does not document the tool's exit codes).
 5. Runs `RemoteUpdateManager.exe --productVersions=<CC SAP codes> --action=list` (logged), then the same without
    `--action` to install. RUM updates Acrobat by default, so the tool always passes an explicit list: the installed
-   Creative Cloud SAP codes, or the configured `ProductVersions` filter with APRO/RDR removed.
+   Creative Cloud SAP codes, or the configured `<ProductVersion>` filter with APRO/RDR removed.
 6. Writes `HKLM\SOFTWARE\AdobeMaintenance` (Revision, Result, LastExitCode, LastRunUtc, RemovedProducts, Detail).
 
 ## Exit codes
@@ -85,5 +85,8 @@ This logs the inventory, what would be removed and what RUM reports as applicabl
   element with `SAPCode` and `BaseVersion` children or attributes, and falls back to the `--list` table. Run
   `AdobeUninstaller.exe --list --format=XML` on a test machine and check that the log's product list matches.
 - **Process names** in the config are best effort. Check them against your builds.
-- **Base versions** move every year. Review `MinimumMajorVersion` when Adobe updates the base version table.
+- **Base versions** move every year. Review the `MinimumMajorVersion` values in `AdobeMaintenance.config.xml`
+  when Adobe updates the base version table.
+- **Config errors stop the run.** An invalid value (e.g. `Enabled="yes"` or an unknown `RunningAppAction`) fails
+  with exit code 1603 and names the bad setting in the log. Check `-ReportOnly` after editing the XML.
 - Plug-ins are not removed by the uninstall tool, and UWP apps (Fresco, Aero) can't be removed with it.
