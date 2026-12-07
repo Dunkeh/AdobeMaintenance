@@ -1,6 +1,6 @@
 ﻿##############################################################
 #DOC-AdobeMaintenanceTool
-#V1.2.0
+#V1.2.1
 #Created by Ben Woods
 #
 ##############################################################
@@ -22,6 +22,7 @@
 # 05/12/2026 - Excluded Acrobat and Reader: RUM now always gets an explicit Creative Cloud product list
 # 05/12/2026 - Moved the log to C:\Windows\Temp next to RUM's log, out of the ConfigMgr client logs
 # 07/12/2026 - Config moved from .psd1 to AdobeMaintenance.config.xml so changes don't need re-signing
+# 07/12/2026 - A RUM list failure (exit 1) now fails the run and skips the install, instead of being ignored
 ##############################################################
 
 <#
@@ -593,6 +594,16 @@ try {
             foreach ($pass in $passes) {
                 $list = Invoke-NativeCommand -FilePath $rumPath -ArgumentList (@($pass.Args) + '--action=list')
                 $list.Output | Where-Object { $_ } | ForEach-Object { Write-Log "  RUM list: $_" }
+                if ($list.ExitCode -eq 1) {
+                    # Generic error: RUM couldn't start (e.g. UpdaterCore failed, no network). Installing would fail too.
+                    Write-Log "RUM ($($pass.Name)) --action=list returned 1: generic error, RUM could not check for updates. Skipping the install. See the RUM log lines below." -Severity Error
+                    $failed = $true
+                    $notes.Add("RUM $($pass.Name) list exit 1")
+                    continue
+                }
+                elseif ($list.ExitCode -ne 0) {
+                    Write-Log "RUM ($($pass.Name)) --action=list returned $($list.ExitCode)." -Severity Warning
+                }
                 if ($ReportOnly) {
                     Write-Log "ReportOnly: would run RUM ($($pass.Name)) $($pass.Args -join ' ')"
                     continue
