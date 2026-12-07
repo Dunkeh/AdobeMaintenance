@@ -55,6 +55,8 @@ Set `LogDirectory` in the config file to use a different folder for `AdobeMainte
 - **User experience:** Install for system, whether or not a user is logged on, Hidden. Max run time 120 minutes
   (RUM downloads can be large).
 - **Return codes:** defaults already treat 1618 as Fast Retry.
+- **Icon:** `ConfigMgr/AdobeMaintenance.ico` (16 to 256 px), or `ConfigMgr/AdobeMaintenance.png` (512 px, the
+  largest ConfigMgr accepts) on the application's General Information / Software Center page.
 - **Re-running:** bump `Revision` in both the config file and the detection script, then update content.
   To have a required deployment run again on a schedule without bumping the revision, set `$MaxAgeDays`
   in the detection script (e.g. 30).
