@@ -1,6 +1,6 @@
 ﻿##############################################################
 #DOC-AdobeMaintenanceTool
-#V1.2.2
+#V1.2.3
 #Created by Ben Woods
 #
 ##############################################################
@@ -25,6 +25,8 @@
 # 07/12/2026 - A RUM list failure (exit 1) now fails the run and skips the install, instead of being ignored
 # 07/12/2026 - Logging no longer stops the run if another process locks the log: shares the file,
 #              retries, then carries on in a new AdobeMaintenance_<time>_<PID>.log
+# 07/12/2026 - 64-bit relaunch and documented command line use -Command "& 'script'" instead of -File, which
+#              fails under Constrained Language Mode (WDAC/AppLocker) with a dot-source error
 ##############################################################
 
 <#
@@ -79,10 +81,10 @@
     Runs RUM with --action=list only. Writes no registry stamp.
 
 .EXAMPLE
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-AdobeMaintenance.ps1
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '.\Invoke-AdobeMaintenance.ps1'; exit $LASTEXITCODE"
 
 .EXAMPLE
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-AdobeMaintenance.ps1 -ReportOnly
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '.\Invoke-AdobeMaintenance.ps1' -ReportOnly; exit $LASTEXITCODE"
 #>
 [CmdletBinding()]
 param(
@@ -101,20 +103,24 @@ param(
 # Program Files paths are the native ones.
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
     $ps64 = Join-Path $env:windir 'sysnative\WindowsPowerShell\v1.0\powershell.exe'
-    $relaunchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    # Use -Command "& 'script'" rather than -File: under WDAC/AppLocker the new session runs in
+    # Constrained Language Mode, and -File dot-sources the signed (Full Language) script into it,
+    # which PowerShell refuses ("Cannot dot-source this command ... different language mode").
+    $quote = { param($v) "'" + ([string]$v).Replace("'", "''") + "'" }
+    $call = '& ' + (& $quote $PSCommandPath)
     foreach ($kv in $PSBoundParameters.GetEnumerator()) {
         if ($kv.Value -is [System.Management.Automation.SwitchParameter]) {
-            if ($kv.Value.IsPresent) { $relaunchArgs += "-$($kv.Key)" }
+            if ($kv.Value.IsPresent) { $call += " -$($kv.Key)" }
         }
         elseif ($kv.Value -is [array]) {
-            $relaunchArgs += "-$($kv.Key)"
-            $relaunchArgs += ($kv.Value -join ',')
+            $call += " -$($kv.Key) " + (($kv.Value | ForEach-Object { & $quote $_ }) -join ',')
         }
         else {
-            $relaunchArgs += "-$($kv.Key)"
-            $relaunchArgs += "`"$($kv.Value)`""
+            $call += " -$($kv.Key) " + (& $quote $kv.Value)
         }
     }
+    $call += '; exit $LASTEXITCODE'
+    $relaunchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "`"$($call.Replace('"', '\"'))`"")
     $child = Start-Process -FilePath $ps64 -ArgumentList $relaunchArgs -Wait -PassThru -NoNewWindow
     exit $child.ExitCode
 }
@@ -603,7 +609,7 @@ try {
         # Acrobat and Reader are excluded. RUM updates them by default, so it is always given an
         # explicit --productVersions list of Creative Cloud apps.
         $filter = if ($ProductVersions) { $ProductVersions } else { @($Config.Update.ProductVersions) }
-        # A -File command line passes "A,B" as one string, so split on commas.
+        # A command line can pass "A,B" as one string, so split on commas.
         $filter = @($filter | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $excluded = @($filter | Where-Object { ($_ -split '#')[0] -in $AcrobatSapCodes })
         if ($excluded.Count) {

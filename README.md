@@ -50,7 +50,12 @@ Set `LogDirectory` in the config file to use a different folder for `AdobeMainte
 
 - **Deployment type:** Script Installer, content = this folder plus `AdobeUninstaller.exe` and `RemoteUpdateManager.exe`.
 - **Installation program:**
-  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-AdobeMaintenance.ps1`
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '.\Invoke-AdobeMaintenance.ps1'; exit $LASTEXITCODE"`
+
+  Don't use `-File`. Where WDAC or AppLocker puts PowerShell in Constrained Language Mode, `-File` fails with
+  "Cannot dot-source this command because it was defined in a different language mode" (exit code 1, shown as
+  0x1 in Software Center). `& '...'` runs the signed script in its own scope, and `exit $LASTEXITCODE` passes
+  its 0 / 1618 / 1603 back to ConfigMgr.
 - **Detection method:** Script, PowerShell, paste `Detect-AdobeMaintenance.ps1`.
 - **User experience:** Install for system, whether or not a user is logged on, Hidden. Max run time 120 minutes
   (RUM downloads can be large).
@@ -77,7 +82,7 @@ Add-CMDeviceCollectionQueryMembershipRule -CollectionName 'Adobe Maintenance - A
 ### Pilot first
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-AdobeMaintenance.ps1 -ReportOnly
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '.\Invoke-AdobeMaintenance.ps1' -ReportOnly; exit $LASTEXITCODE"
 ```
 
 This logs the inventory, what would be removed and what RUM reports as applicable. It changes nothing and writes no stamp.
