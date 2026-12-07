@@ -1,6 +1,6 @@
 ﻿##############################################################
 #DOC-AdobeMaintenanceTool
-#V1.2.1
+#V1.2.2
 #Created by Ben Woods
 #
 ##############################################################
@@ -23,6 +23,8 @@
 # 05/12/2026 - Moved the log to C:\Windows\Temp next to RUM's log, out of the ConfigMgr client logs
 # 07/12/2026 - Config moved from .psd1 to AdobeMaintenance.config.xml so changes don't need re-signing
 # 07/12/2026 - A RUM list failure (exit 1) now fails the run and skips the install, instead of being ignored
+# 07/12/2026 - Logging no longer stops the run if another process locks the log: shares the file,
+#              retries, then carries on in a new AdobeMaintenance_<time>_<PID>.log
 ##############################################################
 
 <#
@@ -145,10 +147,38 @@ function Initialize-Log {
     $script:LogDirectory = $Directory
     $script:LogFile = Join-Path $Directory 'AdobeMaintenance.log'
 
-    # Roll over at 2 MB, keeping one previous file (CMTrace convention).
-    if ((Test-Path $script:LogFile) -and (Get-Item $script:LogFile).Length -gt 2MB) {
-        Move-Item -Path $script:LogFile -Destination ([IO.Path]::ChangeExtension($script:LogFile, '.lo_')) -Force
+    # Roll over at 2 MB, keeping one previous file (CMTrace convention). Skipped if the file is locked.
+    try {
+        if ((Test-Path $script:LogFile) -and (Get-Item $script:LogFile).Length -gt 2MB) {
+            Move-Item -Path $script:LogFile -Destination ([IO.Path]::ChangeExtension($script:LogFile, '.lo_')) -Force
+        }
     }
+    catch { Write-Host "[Warning] Could not roll over $($script:LogFile): $($_.Exception.Message)" }
+}
+
+function Format-LogLine {
+    param([string]$Message, [int]$Type)
+    $now = Get-Date
+    $bias = [TimeZoneInfo]::Local.GetUtcOffset($now).TotalMinutes
+    $biasText = if ($bias -ge 0) { "+$bias" } else { "$bias" }
+    '<![LOG[{0}]LOG]!><time="{1}{2}" date="{3}" component="AdobeMaintenance" context="" type="{4}" thread="{5}" file="">' -f `
+        $Message, $now.ToString('HH:mm:ss.fff'), $biasText, $now.ToString('MM-dd-yyyy'), $Type, $PID
+}
+
+function Add-LogLine {
+    # Appends one line, sharing the file with other readers and writers (CMTrace, antivirus, Adobe
+    # processes). Retries briefly if it's locked. Returns $false instead of throwing.
+    param([string]$Path, [string]$Line)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Line + "`r`n")
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            $stream = [IO.File]::Open($Path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]'ReadWrite, Delete')
+            try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+            return $true
+        }
+        catch { Start-Sleep -Milliseconds (100 * $attempt) }
+    }
+    return $false
 }
 
 function Write-Log {
@@ -157,12 +187,19 @@ function Write-Log {
         [ValidateSet('Info', 'Warning', 'Error')][string]$Severity = 'Info'
     )
     $type = @{ Info = 1; Warning = 2; Error = 3 }[$Severity]
-    $now = Get-Date
-    $bias = [TimeZoneInfo]::Local.GetUtcOffset($now).TotalMinutes
-    $biasText = if ($bias -ge 0) { "+$bias" } else { "$bias" }
-    $line = '<![LOG[{0}]LOG]!><time="{1}{2}" date="{3}" component="AdobeMaintenance" context="" type="{4}" thread="{5}" file="">' -f `
-        $Message, $now.ToString('HH:mm:ss.fff'), $biasText, $now.ToString('MM-dd-yyyy'), $type, $PID
-    if ($script:LogFile) { Add-Content -Path $script:LogFile -Value $line -Encoding UTF8 }
+    $line = Format-LogLine -Message $Message -Type $type
+    if ($script:LogFile -and -not (Add-LogLine -Path $script:LogFile -Line $line)) {
+        # Another process has the log locked. Carry on in a new file rather than stop the run.
+        $locked = $script:LogFile
+        $script:LogFile = Join-Path $script:LogDirectory ('AdobeMaintenance_{0}_{1}.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
+        $notice = "Could not write to $locked (locked by another process). Logging to $($script:LogFile) for the rest of this run."
+        Write-Host "[Warning] $notice"
+        if (-not ((Add-LogLine -Path $script:LogFile -Line (Format-LogLine -Message $notice -Type 2)) -and
+                  (Add-LogLine -Path $script:LogFile -Line $line))) {
+            Write-Host "[Warning] Could not write to $($script:LogFile) either. File logging is off for the rest of this run."
+            $script:LogFile = $null
+        }
+    }
     Write-Host "[$Severity] $Message"
 }
 #endregion

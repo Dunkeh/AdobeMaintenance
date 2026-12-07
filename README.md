@@ -40,7 +40,8 @@ Removes outdated Adobe Creative Cloud apps with the **Adobe uninstall tool**, th
 Both logs are in `C:\Windows\Temp`, kept out of the ConfigMgr client logs:
 
 - `AdobeMaintenance.log`: this tool's log, CMTrace format, rolls over at 2 MB to `AdobeMaintenance.lo_`.
-  RUM `[ERROR]` lines from each run are copied into it.
+  RUM `[ERROR]` lines from each run are copied into it. If another process has the log locked, the run carries
+  on in `AdobeMaintenance_<yyyyMMdd-HHmmss>_<PID>.log` in the same folder and says so on its first line.
 - `RemoteUpdateManager.log`: RUM's own log. RUM writes it to `%TEMP%`, which is `C:\Windows\Temp` under SYSTEM.
 
 Set `LogDirectory` in the config file to use a different folder for `AdobeMaintenance.log`.
